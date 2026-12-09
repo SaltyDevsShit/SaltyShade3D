@@ -57,6 +57,13 @@ mod native {
         render: Option<Receiver<Result<Vec<PathBuf>, String>>>,
     }
 
+    /// A file dialog the window wants; the app opens it after the frame (craft-dialogs).
+    enum Ask {
+        Files,
+        Folder,
+        Engine,
+    }
+
     enum Stage {
         Pick,
         Maps(MapSet),
@@ -149,6 +156,7 @@ mod native {
         }
         let tk = Tokens::get(ctx);
         let mut open = st.open;
+        let mut ask: Option<Ask> = None;
         egui::Window::new("Import material")
             .id(egui::Id::unique("saltyshade-import"))
             .open(&mut open)
@@ -160,7 +168,7 @@ mod native {
             .show(ctx, |ui| {
                 let mut next = None;
                 match &mut st.stage {
-                    Stage::Pick => next = pick_ui(ui, ctx, &tk),
+                    Stage::Pick => pick_ui(ui, &tk, &mut ask),
                     Stage::Maps(set) => {
                         if let Some(r) = maps_ui(ui, &tk, set) {
                             if r {
@@ -172,7 +180,7 @@ mod native {
                     }
                     Stage::Sbsar(sb) => {
                         let busy = st.render.is_some();
-                        match sbsar_ui(ui, ctx, &tk, sb, busy) {
+                        match sbsar_ui(ui, ctx, &tk, sb, busy, &mut ask) {
                             Some(SbsarAction::Render) => {
                                 st.status = Some(("Rendering with Adobe's Substance engine...".into(), false));
                                 st.render = Some(start_render(sb));
@@ -192,31 +200,62 @@ mod native {
                 }
             });
         st.open = open;
+        drop(guard);
+        if let Some(ask) = ask {
+            ask_file(app, ctx, ask);
+        }
+    }
+
+    /// Opens the dialog `ask` names; its answer moves the window on, on a later frame.
+    fn ask_file(app: &mut TextureCraftApp, ctx: &egui::Context, ask: Ask) {
+        use crate::file_dialogs::{Bound, FileDialog};
+        let ctx = ctx.clone();
+        let dialog = match ask {
+            Ask::Files => FileDialog::open_many().filter("Materials", &["sbsar", "zip", "png", "jpg", "jpeg", "tga", "tif", "tiff", "exr", "webp", "bmp", "hdr"]),
+            Ask::Folder => FileDialog::folder(),
+            Ask::Engine => FileDialog::open().filter("sbsrender", &["exe"]),
+        };
+        let engine = matches!(ask, Ask::Engine);
+        app.ask_file(dialog, Bound::App, move |_app, paths| {
+            if paths.is_empty() {
+                return;
+            }
+            if engine {
+                let p = paths[0].clone();
+                let setting = engine_setting();
+                let _ = std::fs::create_dir_all(setting.parent().unwrap_or(Path::new(".")));
+                let _ = std::fs::write(&setting, p.to_string_lossy().as_bytes());
+                if let Some(Importer { stage: Stage::Sbsar(sb), .. }) = lock().as_mut() {
+                    sb.engine = Some(p);
+                }
+                return;
+            }
+            let stage = load(&ctx, paths);
+            if let Some(st) = lock().as_mut() {
+                st.stage = stage;
+                st.status = None;
+            }
+        });
     }
 
     // ---------------------------------------------------------------------------------------
     // Picking
 
-    fn pick_ui(ui: &mut egui::Ui, ctx: &egui::Context, tk: &Tokens) -> Option<Stage> {
+    fn pick_ui(ui: &mut egui::Ui, tk: &Tokens, ask: &mut Option<Ask>) {
         ui.label("Bring in a material as a fill layer with an image per channel.");
         ui.add_space(6.0);
-        let mut picked: Option<Vec<PathBuf>> = None;
         ui.horizontal(|ui| {
             let b = crate::widgets::primary_button(ui, "Choose files...");
             if ui.add(b).on_hover_text(".sbsar, .zip, or the map images").clicked() {
-                picked = rfd::FileDialog::new()
-                    .add_filter("Materials", &["sbsar", "zip", "png", "jpg", "jpeg", "tga", "tif", "tiff", "exr", "webp", "bmp", "hdr"])
-                    .pick_files();
+                *ask = Some(Ask::Files);
             }
             if ui.button("Choose folder...").on_hover_text("A folder of map images").clicked() {
-                picked = rfd::FileDialog::new().pick_folder().map(|d| vec![d]);
+                *ask = Some(Ask::Folder);
             }
         });
         ui.add_space(4.0);
         ui.label(RichText::new("Texture sets: base color, normal, roughness, metallic, height, AO, opacity and emissive maps are recognised by name (ambientCG, Poly Haven, Substance exports...).").size(11.0).color(tk.text_dim));
         ui.label(RichText::new("Substance .sbsar: rendered with Adobe's sbsrender (Substance 3D Designer or Automation Toolkit).").size(11.0).color(tk.text_dim));
-        let files = picked?;
-        Some(load(ctx, files))
     }
 
     fn load(ctx: &egui::Context, files: Vec<PathBuf>) -> Stage {
@@ -449,21 +488,11 @@ mod native {
     fn unzip(path: &Path) -> Result<PathBuf, String> {
         let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("zip");
         let dir = work_dir("zips", name);
-        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-        for i in 0..zip.len() {
-            let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
-            let Some(rel) = entry.enclosed_name() else { continue };
-            let is_image = rel.extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXTS.contains(&e.to_ascii_lowercase().as_str()));
-            if entry.is_dir() || !is_image {
-                continue;
-            }
-            let out = dir.join(rel);
-            if let Some(parent) = out.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            let mut f = std::fs::File::create(&out).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut f).map_err(|e| e.to_string())?;
+        // Windows' own tar (bsdtar) reads zip archives; only the images are used.
+        let tar = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32").join("tar.exe")).filter(|p| p.exists()).unwrap_or_else(|| "tar".into());
+        let ok = quiet(Command::new(tar).arg("-xf").arg(path).arg("-C").arg(&dir)).status().map(|s| s.success()).unwrap_or(false);
+        if !ok {
+            return Err(format!("Could not unpack {}", path.display()));
         }
         Ok(dir)
     }
@@ -643,7 +672,7 @@ mod native {
         Maps,
     }
 
-    fn sbsar_ui(ui: &mut egui::Ui, ctx: &egui::Context, tk: &Tokens, sb: &mut Sbsar, busy: bool) -> Option<SbsarAction> {
+    fn sbsar_ui(ui: &mut egui::Ui, ctx: &egui::Context, tk: &Tokens, sb: &mut Sbsar, busy: bool, ask: &mut Option<Ask>) -> Option<SbsarAction> {
         let mut action = None;
         ui.horizontal(|ui| {
             if let Some(t) = &sb.thumb {
@@ -668,12 +697,7 @@ mod native {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if ui.button("Locate sbsrender.exe...").clicked() {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("sbsrender", &["exe"]).pick_file() {
-                        let setting = engine_setting();
-                        let _ = std::fs::create_dir_all(setting.parent().unwrap_or(Path::new(".")));
-                        let _ = std::fs::write(&setting, p.to_string_lossy().as_bytes());
-                        sb.engine = Some(p);
-                    }
+                    *ask = Some(Ask::Engine);
                 }
                 if ui.button("Import texture maps instead...").clicked() {
                     action = Some(SbsarAction::Maps);

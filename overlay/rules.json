@@ -143,19 +143,13 @@
     {
       "desc": "Viewport backdrop: violet smoke (#2a2040) at the top to obsidian (#100c1c) at the bottom, in the viewport, path tracer and CPU tracer alike",
       "files": [
-        "crates/render/src/shaders/post.wgsl",
-        "crates/render/src/shaders/trace_post.wgsl",
-        "crates/render/src/trace.rs"
+        "crates/render/src/renderer.rs"
       ],
       "all_alternatives": true,
       "alternatives": [
         {
-          "find": "0.0295, 0.0343, 0.0437",
-          "replace": "0.0232, 0.0144, 0.0513"
-        },
-        {
-          "find": "0.0110, 0.0130, 0.0168",
-          "replace": "0.0052, 0.0037, 0.0116"
+          "find": "pub const DEFAULT_BACKGROUND: [[f32; 3]; 2] = [[0.01762, 0.01762, 0.01851]; 2];",
+          "replace": "pub const DEFAULT_BACKGROUND: [[f32; 3]; 2] = [[0.0232, 0.0144, 0.0513], [0.0052, 0.0037, 0.0116]];"
         }
       ]
     },
@@ -167,12 +161,12 @@
       "all_alternatives": true,
       "alternatives": [
         {
-          "find": "selected: well(tk.tool_active, tk.text_strong),",
-          "replace": "selected: ButtonVisuals { fill: tk.tool_active, stroke: Stroke::new(1.0, crate::saltyshade::CYAN), icon: crate::saltyshade::CYAN },"
+          "find": "selected: well(tokens.tool_active, tokens.text_strong),",
+          "replace": "selected: ButtonVisuals { fill: tokens.tool_active, stroke: Stroke::new(1.0, crate::saltyshade::CYAN), icon: crate::saltyshade::CYAN },"
         },
         {
-          "find": "        .show(ui, |ui, rect, color| {\n            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon,",
-          "replace": "        .show(ui, |ui, rect, color| {\n            if selected {\n                crate::saltyshade::glow_rect(ui.painter(), rect, 6.0, crate::saltyshade::VIOLET);\n            }\n            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon,"
+          "find": "IconButton::new(label, vec2(size, size), &style).selected(selected).show(ui, |ui, rect, color| {\n        ui.painter().text(",
+          "replace": "IconButton::new(label, vec2(size, size), &style).selected(selected).show(ui, |ui, rect, color| {\n        if selected {\n            crate::saltyshade::glow_rect(ui.painter(), rect, 6.0, crate::saltyshade::VIOLET);\n        }\n        ui.painter().text("
         }
       ]
     },
@@ -184,13 +178,12 @@
       "all_alternatives": true,
       "alternatives": [
         {
-          "find": "p.rect_stroke(mask_rect.expand(2.0), 1.0, Stroke::new(1.5, tk.warning), egui::StrokeKind::Outside);",
-          "replace": "crate::saltyshade::glow_rect(&p, mask_rect.expand(1.0), 1.0, crate::saltyshade::CYAN);"
+          "find": "            painter.rect_stroke(\n                mask_rect.expand(HIGHLIGHT_OUTSET),\n                THUMBNAIL_ROUNDING,\n                Stroke::new(TARGET_BORDER_WIDTH, tokens.warning),\n                egui::StrokeKind::Outside,\n            );",
+          "replace": "            crate::saltyshade::glow_rect(&painter, mask_rect.expand(HIGHLIGHT_OUTSET - 1.0), THUMBNAIL_ROUNDING, crate::saltyshade::CYAN);"
         },
         {
-          "regex": true,
-          "find": "(Stroke::new\\(if mask_sel \\{ 1\\.5 \\} else \\{ 1\\.0 \\}, if mask_sel \\{ )tk\\.accent( \\} else)",
-          "replace": "\\1crate::saltyshade::VIOLET\\2"
+          "find": "painter.rect_stroke(mask_rect, THUMBNAIL_ROUNDING, target_stroke(&tokens, mask_target), egui::StrokeKind::Outside);",
+          "replace": "painter.rect_stroke(\n            mask_rect,\n            THUMBNAIL_ROUNDING,\n            if mask_target { Stroke::new(TARGET_BORDER_WIDTH, crate::saltyshade::VIOLET) } else { target_stroke(&tokens, mask_target) },\n            egui::StrokeKind::Outside,\n        );"
         }
       ]
     },
@@ -234,8 +227,8 @@
       "all_alternatives": true,
       "alternatives": [
         {
-          "find": "it(\"File\", \"Import resources...\", \"resource.import\", None),",
-          "replace": "it(\"File\", \"Import resources...\", \"resource.import\", None),\n    it(\"File\", \"Import material (maps, .zip, .sbsar)...\", \"ui.saltyshade.importMaterial\", None),"
+          "find": "it(\"File\", \"Import Resources\", \"resource.import\", None),",
+          "replace": "it(\"File\", \"Import Resources\", \"resource.import\", None),\n    it(\"File\", \"Import Material (maps, .zip, .sbsar)\", \"ui.saltyshade.importMaterial\", None),"
         },
         {
           "find": "\"ui.about\" => app.ui.windows.about = true,",
@@ -244,14 +237,14 @@
       ]
     },
     {
-      "desc": "Import material: Import button on the Materials header in Assets",
+      "desc": "Import material: Import button in the Assets toolbar, next to Import resources",
       "files": [
-        "crates/ui-egui/src/shelf.rs"
+        "crates/ui-egui/src/shelf_toolbar.rs"
       ],
       "alternatives": [
         {
-          "find": "    title(ui, name);\n    for cat in categories(&shown, |m| m.category) {",
-          "replace": "    ui.horizontal(|ui| {\n        title(ui, name);\n        if !smart\n            && ui\n                .small_button(format!(\"{}  Import\", egui_phosphor::regular::DOWNLOAD_SIMPLE))\n                .on_hover_text(\"Import a material: texture maps (folder, .zip or images) or a Substance .sbsar\")\n                .clicked()\n        {\n            crate::saltyshade_import::open(app);\n        }\n    });\n    for cat in categories(&shown, |m| m.category) {"
+          "find": "                crate::menus::invoke(app, &ui.ctx().clone(), \"resource.import\");\n            }\n",
+          "replace": "                crate::menus::invoke(app, &ui.ctx().clone(), \"resource.import\");\n            }\n            if icon_button(ui, ic::DOWNLOAD_SIMPLE, \"Import material: texture maps (folder, .zip or images) or a Substance .sbsar\", false, size).clicked() {\n                crate::saltyshade_import::open(app);\n            }\n"
         }
       ]
     },

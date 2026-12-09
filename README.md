@@ -30,9 +30,9 @@ matching channel.
 
 Either of these opens the **Import material** window:
 
-- the **Import** button next to the **Materials** heading in the **Assets** panel (left side, on
-  the **Materials** tab: the sphere icon, shown by default), or
-- **File > Import material (maps, .zip, .sbsar)...** in the menu bar.
+- the **Import material** button (download arrow icon) in the toolbar at the bottom of the
+  **Assets** panel, next to the **+** (Import resources) button, or
+- **File > Import Material (maps, .zip, .sbsar)** in the menu bar.
 
 The window offers two buttons:
 
